@@ -1,0 +1,485 @@
+:root {
+  --bg: #11161c;
+  --panel: #1c242d;
+  --line: #3d4956;
+  --muted: #a9b4c0;
+  --text: #f5f2ea;
+  --yellow: #ffc83d;
+  --coral: #ff8674;
+  color-scheme: dark;
+  font: 18px/1.35 system-ui, Roboto, sans-serif;
+  font-variant-numeric: tabular-nums;
+  background: var(--bg);
+  color: var(--text);
+  -webkit-text-size-adjust: 100%;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+body {
+  overscroll-behavior: none;
+}
+
+main {
+  max-width: 480px;
+  margin: 0 auto;
+  padding: calc(16px + env(safe-area-inset-top)) 16px calc(96px + env(safe-area-inset-bottom));
+}
+
+h1 {
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+h2 {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+p {
+  color: var(--muted);
+}
+
+ul {
+  padding: 0;
+  list-style: none;
+}
+
+button {
+  min-width: 48px;
+  min-height: 48px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+:focus-visible {
+  outline: 3px solid var(--text);
+  outline-offset: 2px;
+}
+
+/* Shared controls */
+
+.primary,
+.secondary {
+  width: 100%;
+  min-height: 60px;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.primary {
+  background: var(--yellow);
+  color: var(--bg);
+}
+
+.primary:disabled {
+  background: var(--panel);
+  color: var(--muted);
+}
+
+.secondary {
+  background: var(--panel);
+}
+
+.row {
+  display: flex;
+  gap: 12px;
+}
+
+main > .primary,
+main > .row {
+  margin-top: 28px;
+}
+
+.warning {
+  padding: 12px 16px;
+  background: var(--coral);
+  color: var(--bg);
+  font-weight: 700;
+}
+
+.weightInput {
+  display: grid;
+  grid-template-columns: 64px 1fr 64px;
+  gap: 8px;
+}
+
+.weightInput button {
+  min-height: 60px;
+  background: var(--panel);
+  font-size: 32px;
+  line-height: 1;
+}
+
+.weightInput button:disabled {
+  color: var(--line);
+}
+
+.weightInput input {
+  min-width: 0;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 30px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.dialog {
+  width: calc(100% - 24px);
+  max-width: 456px;
+  margin: auto auto calc(12px + env(safe-area-inset-bottom));
+  padding: 24px 20px 20px;
+  border: 0;
+  border-radius: 20px;
+  background: #28323d;
+  color: inherit;
+}
+
+.dialog::backdrop {
+  background: rgb(0 0 0 / 70%);
+}
+
+.dialog p {
+  margin: 8px 0 24px;
+  color: var(--text);
+}
+
+.dialog .secondary {
+  background: var(--line);
+}
+
+.bottom {
+  position: fixed;
+  inset: auto 0 0;
+  padding-bottom: env(safe-area-inset-bottom);
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+
+/* Leave room to scroll the last button above the timer. */
+main:has(+ .bottom .rest) {
+  padding-bottom: calc(176px + env(safe-area-inset-bottom));
+}
+
+.rest {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 10px 16px;
+  background: #28323d;
+}
+
+.rest strong {
+  flex: 1;
+  font-size: 40px;
+  font-weight: 800;
+  line-height: 56px;
+  white-space: nowrap;
+}
+
+.rest button {
+  min-width: 76px;
+  min-height: 56px;
+  background: var(--line);
+  font-weight: 700;
+}
+
+.rest[data-over='true'] {
+  background: var(--yellow);
+  color: var(--bg);
+}
+
+.rest[data-over='true'] strong {
+  font-size: 26px;
+}
+
+.rest[data-over='true'] button {
+  background: var(--bg);
+  color: var(--text);
+}
+
+.tabs {
+  display: flex;
+  justify-content: center;
+}
+
+.tabs button {
+  flex: 1;
+  max-width: 240px;
+  min-height: 64px;
+  border-top: 4px solid transparent;
+  border-radius: 0;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.tabs button[aria-current] {
+  border-color: var(--yellow);
+  color: var(--text);
+}
+
+/* First launch */
+
+.setup {
+  padding-bottom: calc(24px + env(safe-area-inset-bottom));
+}
+
+.setup section {
+  margin-top: 20px;
+}
+
+.setup h2 {
+  margin-bottom: 8px;
+}
+
+/* Workout */
+
+.exercise {
+  padding: 16px 0 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+.exercise header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.exercise h2 small {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 18px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.weight {
+  flex: none;
+  padding: 0 14px;
+  border: 2px solid var(--line);
+  font-size: 40px;
+  font-weight: 800;
+  line-height: 56px;
+}
+
+.weight[aria-expanded='true'] {
+  border-color: var(--yellow);
+}
+
+.weight small,
+.summary small {
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 18px;
+  font-weight: 400;
+}
+
+.exercise .weightInput {
+  margin-top: 12px;
+}
+
+.exercise > p {
+  padding: 12px 0;
+}
+
+.exercise summary {
+  min-height: 48px;
+  color: var(--muted);
+  line-height: 48px;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sets {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+}
+
+details .sets {
+  margin-bottom: 16px;
+}
+
+.warmup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 56px;
+  border: 2px solid var(--line);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.warmup small {
+  color: var(--muted);
+  font-size: 16px;
+  font-weight: 400;
+}
+
+.warmup[aria-pressed='true'] {
+  border-color: transparent;
+  background: var(--panel);
+  color: var(--muted);
+}
+
+.warmup[aria-pressed='true'] small {
+  font-size: 0;
+}
+
+.warmup[aria-pressed='true'] small::after {
+  content: '✓';
+  color: var(--yellow);
+  font-size: 18px;
+  font-weight: 800;
+}
+
+/* A work set is drawn as a plate. Its ring fills up with the reps done. */
+.set {
+  --fill: 0%;
+  width: 100%;
+  max-width: 76px;
+  aspect-ratio: 1;
+  justify-self: center;
+  border-radius: 50%;
+  background:
+    radial-gradient(closest-side, var(--bg) 78%, transparent 80%),
+    conic-gradient(var(--yellow) var(--fill), var(--line) 0);
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.set[data-reps='untouched'] {
+  border: 3px dashed #7d8997;
+  background: none;
+}
+
+.set[data-reps='5'] {
+  background: var(--yellow);
+  color: var(--bg);
+}
+
+.set[data-reps='4'] {
+  --fill: 80%;
+}
+
+.set[data-reps='3'] {
+  --fill: 60%;
+}
+
+.set[data-reps='2'] {
+  --fill: 40%;
+}
+
+.set[data-reps='1'] {
+  --fill: 20%;
+}
+
+.set[data-reps='0'] {
+  background: var(--coral);
+  color: var(--bg);
+}
+
+/* Summary */
+
+.summary {
+  margin-top: 12px;
+}
+
+.summary li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.summary strong {
+  flex: none;
+  font-size: 40px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.summary [data-change='up'] {
+  color: var(--yellow);
+}
+
+.summary [data-change='deload'] {
+  color: var(--coral);
+}
+
+/* History */
+
+.entry {
+  padding: 12px 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.entry header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.entry h2 {
+  font-size: 20px;
+}
+
+.entry h2 b {
+  display: inline-block;
+  min-width: 30px;
+  margin-left: 6px;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--bg);
+  text-align: center;
+}
+
+.entry header button {
+  margin-right: -12px;
+  padding: 0 12px;
+  color: var(--muted);
+}
+
+.entry li {
+  padding: 4px 0;
+}
+
+.failed {
+  color: var(--coral);
+}
+
+.failed em {
+  margin-left: 10px;
+  font-style: normal;
+  white-space: nowrap;
+}
+
+.skipped {
+  color: var(--muted);
+}
