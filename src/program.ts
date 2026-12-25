@@ -102,8 +102,10 @@ export interface WarmupStep {
 
 export function warmups(exercise: ExerciseId, workWeight: number): WarmupStep[] {
   const { min, barWarmup } = EXERCISES[exercise]
+  // One bar set is enough when the bar is more than half of the work weight.
+  const barSets = workWeight < 2 * BAR ? 1 : 2
   const steps: WarmupStep[] = [
-    ...(barWarmup ? [{ weight: BAR, sets: 2, reps: 5 }] : []),
+    ...(barWarmup ? [{ weight: BAR, sets: barSets, reps: 5 }] : []),
     { weight: percentOf(workWeight, 50), sets: 1, reps: 5 },
     { weight: percentOf(workWeight, 70), sets: 1, reps: 3 },
     { weight: percentOf(workWeight, 85), sets: 1, reps: 2 },
