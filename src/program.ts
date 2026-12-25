@@ -32,6 +32,7 @@ interface Exercise {
 
 export const TARGET_REPS = 5
 export const STEP = 2.5
+export const SMALL_JUMP = 1
 export const REST_SECONDS = 180
 export const REST_EXTRA_SECONDS = 30
 const BAR = 20
@@ -53,7 +54,7 @@ export const WORKOUTS: Record<WorkoutType, ExerciseId[]> = {
 
 /**
  * A percentage of a weight, rounded down to a multiple of 2.5.
- * Weights are multiples of 2.5 and percentages are whole numbers, so
+ * Weights are multiples of 0.5 or 2.5 and percentages are whole numbers, so
  * `weight * percent` is exact and no floating-point error can creep in.
  */
 function percentOf(weight: number, percent: number): number {
@@ -63,9 +64,35 @@ function percentOf(weight: number, percent: number): number {
 export const isSkipped = (sets: Reps[]) => sets.every((reps) => reps === null)
 export const isSuccess = (sets: Reps[]) => sets.every((reps) => reps === TARGET_REPS)
 
-/** `history` is always in the order the workouts were saved, oldest first. */
+/** What a tap on a work set does: untouched, 5, 4, 3, 2, 1, 0, untouched. */
+export function nextReps(reps: Reps): Reps {
+  if (reps === null) return TARGET_REPS
+  return reps === 0 ? null : reps - 1
+}
+
+/** Everything the next weights are worked out from. */
+export interface Progress {
+  starts: Weights
+  /** In the order saved, oldest first. */
+  history: Workout[]
+  /** Overhead Press goes up by 1 kg instead of 2.5. */
+  smallPressJumps?: boolean
+}
+
 export function nextType(history: Workout[]): WorkoutType {
   return history.at(-1)?.type === 'A' ? 'B' : 'A'
+}
+
+/** Every time the exercise was done, latest first. Skipped ones don't count. */
+function performed(history: Workout[], exercise: ExerciseId) {
+  return history
+    .flatMap(({ date, exercises }) => exercises.map((log) => ({ ...log, date })))
+    .filter((log) => log.exercise === exercise && !isSkipped(log.sets))
+    .reverse()
+}
+
+export function lastLog(history: Workout[], exercise: ExerciseId): ExerciseLog | undefined {
+  return performed(history, exercise)[0]
 }
 
 export interface NextWeight {
@@ -73,25 +100,74 @@ export interface NextWeight {
   change: 'start' | 'up' | 'repeat' | 'deload'
 }
 
-export function nextWeight(history: Workout[], exercise: ExerciseId, starts: Weights): NextWeight {
+export function nextWeight(progress: Progress, exercise: ExerciseId): NextWeight {
   const { increment, min } = EXERCISES[exercise]
-  const performed = history
-    .flatMap((workout) => workout.exercises)
-    .filter((log) => log.exercise === exercise && !isSkipped(log.sets))
-    .reverse()
+  const logs = performed(progress.history, exercise)
 
-  const last = performed[0]
-  if (!last) return { weight: starts[exercise], change: 'start' }
-  if (isSuccess(last.sets)) return { weight: last.weight + increment, change: 'up' }
+  const last = logs[0]
+  if (!last) return { weight: progress.starts[exercise], change: 'start' }
+  if (isSuccess(last.sets)) {
+    const weight = usesSmallJumps(progress, exercise)
+      ? last.weight + SMALL_JUMP
+      : // Rounding only matters after small jumps were turned off again.
+        percentOf(last.weight + increment, 100)
+    return { weight, change: 'up' }
+  }
 
-  const streakEnd = performed.findIndex((log) => log.weight !== last.weight || isSuccess(log.sets))
-  const failures = streakEnd === -1 ? performed.length : streakEnd
+  const streakEnd = logs.findIndex((log) => log.weight !== last.weight || isSuccess(log.sets))
+  const failures = streakEnd === -1 ? logs.length : streakEnd
   if (failures >= 3) {
     const weight = Math.max(min, percentOf(last.weight, 90))
     // At the minimum there is nothing to take off, so it is just a repeat.
     if (weight < last.weight) return { weight, change: 'deload' }
   }
   return { weight: last.weight, change: 'repeat' }
+}
+
+export function usesSmallJumps(progress: Progress, exercise: ExerciseId): boolean {
+  return exercise === 'press' && progress.smallPressJumps === true
+}
+
+/** Whether a weight can exist: a multiple of 2.5, or of 0.5 for Overhead Press. */
+export function isValidWeight(exercise: ExerciseId, weight: number): boolean {
+  return weight >= EXERCISES[exercise].min && weight % (exercise === 'press' ? 0.5 : STEP) === 0
+}
+
+const DAY = 24 * 60 * 60 * 1000
+
+/**
+ * A lighter weight to offer when the exercise was last done two weeks ago or more:
+ * 90% of the planned weight, or 80% after four weeks. Null if there is nothing to offer.
+ */
+export function weightAfterBreak(
+  history: Workout[],
+  exercise: ExerciseId,
+  planned: number,
+  now: number,
+): number | null {
+  const last = performed(history, exercise)[0]
+  if (!last) return null
+  const days = (now - Date.parse(last.date)) / DAY
+  if (days < 14) return null
+  const weight = Math.max(EXERCISES[exercise].min, percentOf(planned, days < 28 ? 90 : 80))
+  return weight < planned ? weight : null
+}
+
+// The 1 and 0.5 kg plates are only ever needed for small jumps.
+const PLATES = [25, 20, 15, 10, 5, 2.5, 1.25, 1, 0.5]
+
+/** The plates for each side of the bar, heaviest first, or null if they can't add up. */
+export function platesPerSide(weight: number): number[] | null {
+  function fill(rest: number, from: number): number[] | null {
+    if (rest === 0) return []
+    for (let i = from; i < PLATES.length; i++) {
+      if (PLATES[i] > rest) continue
+      const others = fill(rest - PLATES[i], i)
+      if (others) return [PLATES[i], ...others]
+    }
+    return null
+  }
+  return fill((weight - BAR) / 2, 0)
 }
 
 export interface WarmupStep {

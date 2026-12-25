@@ -1,5 +1,13 @@
-import { EXERCISES, EXERCISE_IDS, STEP, TARGET_REPS, WORKOUTS, isSkipped } from './program'
-import type { ExerciseId, Reps, Weights, Workout, WorkoutType } from './program'
+// With the file extension, so that Node can run the tests without a build.
+import {
+  EXERCISES,
+  EXERCISE_IDS,
+  TARGET_REPS,
+  WORKOUTS,
+  isSkipped,
+  isValidWeight,
+} from './program.ts'
+import type { ExerciseId, Progress, Reps, Workout, WorkoutType } from './program.ts'
 
 /** One exercise of the workout in progress, in the order given by WORKOUTS. */
 export interface DraftExercise {
@@ -8,6 +16,8 @@ export interface DraftExercise {
   sets: Reps[]
   /** Keys of the ticked warm-up sets. */
   warmupsDone: string[]
+  /** Whether the warm-up list is collapsed. */
+  warmupsHidden?: boolean
 }
 
 export interface Draft {
@@ -17,13 +27,15 @@ export interface Draft {
   restEndsAt?: number
 }
 
-export interface Data {
+/**
+ * Fields added after the first release are optional, so that older data and backups stay valid.
+ */
+export interface Data extends Progress {
   schemaVersion: 1
-  starts: Weights
-  /** In the order saved, oldest first. */
-  history: Workout[]
   /** The workout in progress, or null if nothing has been tapped yet. */
   draft: Draft | null
+  /** ISO time of the last backup. */
+  backedUpAt?: string
 }
 
 const KEY = 'five-by-five'
@@ -67,7 +79,15 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 function isWeight(value: unknown, id: ExerciseId): boolean {
-  return typeof value === 'number' && value >= EXERCISES[id].min && value % STEP === 0
+  return typeof value === 'number' && isValidWeight(id, value)
+}
+
+function isDate(value: unknown): boolean {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value))
+}
+
+function isOptionalBoolean(value: unknown): boolean {
+  return value === undefined || typeof value === 'boolean'
 }
 
 function isSets(value: unknown, id: ExerciseId): value is Reps[] {
@@ -98,8 +118,7 @@ function hasExercises(
 function isWorkout(value: unknown): value is Workout {
   return (
     isObject(value) &&
-    typeof value.date === 'string' &&
-    !Number.isNaN(Date.parse(value.date)) &&
+    isDate(value.date) &&
     hasExercises(
       value,
       (log, id) => log.exercise === id && isWeight(log.weight, id) && isSets(log.sets, id),
@@ -117,6 +136,7 @@ function isDraft(value: unknown): value is Draft {
       (entry, id) =>
         (entry.weight === null || isWeight(entry.weight, id)) &&
         isSets(entry.sets, id) &&
+        isOptionalBoolean(entry.warmupsHidden) &&
         Array.isArray(entry.warmupsDone) &&
         entry.warmupsDone.every((key) => typeof key === 'string'),
     )
@@ -125,8 +145,10 @@ function isDraft(value: unknown): value is Draft {
 
 function isData(value: unknown): value is Data {
   if (!isObject(value) || value.schemaVersion !== 1) return false
-  const { starts, history, draft } = value
+  const { starts, history, draft, backedUpAt, smallPressJumps } = value
   return (
+    (backedUpAt === undefined || isDate(backedUpAt)) &&
+    isOptionalBoolean(smallPressJumps) &&
     isObject(starts) &&
     EXERCISE_IDS.every((id) => isWeight(starts[id], id)) &&
     Array.isArray(history) &&

@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useRegisterSW } from 'virtual:pwa-register/react'
 import css from './App.module.css'
 import { History } from './History'
+import { shareBackup } from './backup'
 import { EXERCISES, EXERCISE_IDS, isSkipped, nextType } from './program'
 import type { Weights, Workout } from './program'
 import { load, save } from './storage'
@@ -12,6 +14,8 @@ type Tab = 'Workout' | 'History'
 
 export function App() {
   const [data, setData] = useState(load)
+  /** The same data, but current even in code that has been waiting for something. */
+  const latest = useRef(data)
   const [saveFailed, setSaveFailed] = useState(false)
   const [tab, setTab] = useState<Tab>('Workout')
   /** Date of the workout just saved, while its summary is showing. */
@@ -19,7 +23,10 @@ export function App() {
 
   // Keep up with changes made in another window, so that neither overwrites the other.
   useEffect(() => {
-    const reload = () => setData(load())
+    const reload = () => {
+      latest.current = load()
+      setData(latest.current)
+    }
     window.addEventListener('storage', reload)
     return () => window.removeEventListener('storage', reload)
   }, [])
@@ -30,7 +37,8 @@ export function App() {
 
   useScreenOn(Boolean(data?.draft))
 
-  function update(next: Data) {
+  function replace(next: Data) {
+    latest.current = next
     setData(next)
     try {
       save(next)
@@ -40,26 +48,38 @@ export function App() {
     }
   }
 
-  const warning = saveFailed && (
-    <p role="alert" className={css.warning}>
-      Your last change could not be saved on this phone. Free up some space, then try again.
-    </p>
+  const update = (changes: Partial<Data>) => replace({ ...latest.current!, ...changes })
+
+  const notices = (
+    <>
+      {saveFailed && (
+        <p role="alert" className={css.warning}>
+          Your last change could not be saved on this phone. Free up some space, then try again.
+        </p>
+      )}
+      <UpdateNotice />
+    </>
   )
 
   if (!data) {
     return (
       <>
-        {warning}
+        {notices}
         <Setup
-          onStart={(starts) => update({ schemaVersion: 1, starts, history: [], draft: null })}
+          onStart={(starts) => replace({ schemaVersion: 1, starts, history: [], draft: null })}
         />
       </>
     )
   }
 
   function finish(workout: Workout) {
-    update({ ...data!, history: [...data!.history, workout], draft: null })
+    update({ history: [...data!.history, workout], draft: null })
     setJustSaved(workout.date)
+  }
+
+  function edit(edited: Workout) {
+    const history = data!.history.map((old) => (old.date === edited.date ? edited : old))
+    update({ history })
   }
 
   function remove(date: string) {
@@ -70,7 +90,7 @@ export function App() {
     const keep =
       draft &&
       (draft.type === nextType(history) || !draft.exercises.every(({ sets }) => isSkipped(sets)))
-    update({ ...data!, history, draft: keep ? draft : null })
+    update({ history, draft: keep ? draft : null })
   }
 
   const saved = data.history.at(-1)
@@ -78,23 +98,34 @@ export function App() {
 
   return (
     <>
-      {warning}
+      {notices}
       <main>
         {tab === 'History' ? (
           <History
             data={data}
+            onEdit={edit}
             onDelete={remove}
+            onBackedUp={(backedUpAt) => update({ backedUpAt })}
             onImport={(imported) => {
               setJustSaved(null)
-              update(imported)
+              replace(imported)
             }}
           />
         ) : saved && saved.date === justSaved ? (
-          <Summary data={data} saved={saved} onContinue={() => setJustSaved(null)} />
+          <Summary
+            data={data}
+            saved={saved}
+            onBackup={async () => {
+              const backedUpAt = await shareBackup(data)
+              if (backedUpAt) update({ backedUpAt })
+            }}
+            onContinue={() => setJustSaved(null)}
+          />
         ) : (
           <WorkoutScreen
             data={data}
-            onDraft={(draft) => update({ ...data, draft })}
+            onDraft={(draft) => update({ draft })}
+            onSmallPressJumps={(smallPressJumps) => update({ smallPressJumps })}
             onFinish={finish}
           />
         )}
@@ -103,7 +134,7 @@ export function App() {
         {draft?.restEndsAt !== undefined && (
           <RestTimer
             endsAt={draft.restEndsAt}
-            onChange={(restEndsAt) => update({ ...data, draft: { ...draft, restEndsAt } })}
+            onChange={(restEndsAt) => update({ draft: { ...draft, restEndsAt } })}
           />
         )}
         <nav className={css.tabs}>
@@ -119,6 +150,29 @@ export function App() {
         </nav>
       </footer>
     </>
+  )
+}
+
+/** Offers to reload when a new version of the app has been downloaded. */
+function UpdateNotice() {
+  const {
+    needRefresh: [ready],
+    updateServiceWorker,
+  } = useRegisterSW({
+    onRegisteredSW(_url, registration) {
+      // An installed app can stay open for days, so look for a new version on every return.
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') registration?.update().catch(() => {})
+      })
+    },
+  })
+
+  if (!ready) return null
+  return (
+    <div role="status" className={css.update}>
+      <span>Update ready</span>
+      <button onClick={() => void updateServiceWorker()}>Reload</button>
+    </div>
   )
 }
 

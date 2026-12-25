@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react'
 import css from './App.module.css'
-import { EXERCISES, isSkipped, isSuccess } from './program'
+import { downloadBackup, shareBackup, workoutsSinceBackup } from './backup'
+import { EXERCISES, isSkipped, isSuccess, nextReps, usesSmallJumps } from './program'
 import type { ExerciseLog, Workout } from './program'
 import { parseData } from './storage'
 import type { Data } from './storage'
-import { Confirm } from './ui'
+import { Confirm, WeightInput, WorkSets, formatSets } from './ui'
 
 const formatDate = (iso: string) =>
   new Date(iso).toLocaleDateString('en-GB', {
@@ -16,28 +17,26 @@ const formatDate = (iso: string) =>
 
 const countWorkouts = (count: number) => `${count} ${count === 1 ? 'workout' : 'workouts'}`
 
-function exportData(data: Data) {
-  const url = URL.createObjectURL(
-    new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
-  )
-  const link = document.createElement('a')
-  link.href = url
-  link.download = `five-by-five-${new Date().toISOString().slice(0, 10)}.json`
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(url), 60_000)
-}
-
 interface HistoryProps {
   data: Data
+  onEdit: (workout: Workout) => void
   onDelete: (date: string) => void
+  onBackedUp: (time: string) => void
   onImport: (data: Data) => void
 }
 
-export function History({ data, onDelete, onImport }: HistoryProps) {
+export function History({ data, onEdit, onDelete, onBackedUp, onImport }: HistoryProps) {
   const fileInput = useRef<HTMLInputElement>(null)
+  /** Date of the workout being edited. */
+  const [editing, setEditing] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<Workout | null>(null)
   const [importing, setImporting] = useState<Data | null>(null)
   const [message, setMessage] = useState('')
+
+  async function share() {
+    const time = await shareBackup(data)
+    if (time) onBackedUp(time)
+  }
 
   async function readFile(input: HTMLInputElement) {
     const file = input.files?.[0]
@@ -46,7 +45,7 @@ export function History({ data, onDelete, onImport }: HistoryProps) {
     try {
       setImporting(parseData(await file.text()))
     } catch {
-      setMessage('That file is not a valid Five by Five export. Nothing was changed.')
+      setMessage('That file is not a valid Five by Five backup. Nothing was changed.')
     }
     input.value = '' // so that the same file can be picked again
   }
@@ -61,23 +60,46 @@ export function History({ data, onDelete, onImport }: HistoryProps) {
             <h2>
               {formatDate(workout.date)} <b>{workout.type}</b>
             </h2>
-            <button
-              aria-label={`Delete workout ${workout.type}, ${formatDate(workout.date)}`}
-              onClick={() => setDeleting(workout)}
-            >
-              Delete
-            </button>
+            {editing !== workout.date && (
+              <button
+                aria-label={`Edit workout ${workout.type}, ${formatDate(workout.date)}`}
+                onClick={() => setEditing(workout.date)}
+              >
+                Edit
+              </button>
+            )}
           </header>
-          <ul>
-            {workout.exercises.map((log) => (
-              <LogLine key={log.exercise} log={log} />
-            ))}
-          </ul>
+          {editing === workout.date ? (
+            <Editor
+              data={data}
+              workout={workout}
+              onSave={(edited) => {
+                onEdit(edited)
+                setEditing(null)
+              }}
+              onCancel={() => setEditing(null)}
+              onDelete={() => setDeleting(workout)}
+            />
+          ) : (
+            <ul>
+              {workout.exercises.map((log) => (
+                <LogLine key={log.exercise} log={log} />
+              ))}
+            </ul>
+          )}
         </article>
       ))}
 
+      <p className={css.backup}>
+        {data.backedUpAt
+          ? `Last backup ${formatDate(data.backedUpAt)}. ${countWorkouts(workoutsSinceBackup(data))} since then.`
+          : 'No backup yet. Your workouts are only on this phone.'}
+      </p>
+      <button className={css.primary} onClick={() => void share()}>
+        Back up
+      </button>
       <div className={css.row}>
-        <button className={css.secondary} onClick={() => exportData(data)}>
+        <button className={css.secondary} onClick={() => onBackedUp(downloadBackup(data))}>
           Export
         </button>
         <button className={css.secondary} onClick={() => fileInput.current?.click()}>
@@ -87,7 +109,7 @@ export function History({ data, onDelete, onImport }: HistoryProps) {
       <input
         ref={fileInput}
         type="file"
-        accept=".json,application/json"
+        accept=".json,.txt,application/json,text/plain"
         aria-label="Import file"
         hidden
         onChange={(event) => void readFile(event.target)}
@@ -101,6 +123,7 @@ export function History({ data, onDelete, onImport }: HistoryProps) {
           action="Delete"
           onConfirm={() => {
             onDelete(deleting.date)
+            setEditing(null)
             setDeleting(null)
           }}
           onCancel={() => setDeleting(null)}
@@ -123,13 +146,66 @@ export function History({ data, onDelete, onImport }: HistoryProps) {
   )
 }
 
+interface EditorProps {
+  data: Data
+  workout: Workout
+  onSave: (workout: Workout) => void
+  onCancel: () => void
+  onDelete: () => void
+}
+
+function Editor({ data, workout, onSave, onCancel, onDelete }: EditorProps) {
+  const [logs, setLogs] = useState(workout.exercises)
+
+  const change = (index: number, changes: Partial<ExerciseLog>) =>
+    setLogs(logs.map((log, i) => (i === index ? { ...log, ...changes } : log)))
+
+  return (
+    <div className={css.editor}>
+      {logs.map(({ exercise, weight, sets }, i) => (
+        <section key={exercise}>
+          <h3>{EXERCISES[exercise].name}</h3>
+          <WeightInput
+            exercise={exercise}
+            weight={weight}
+            smallJumps={usesSmallJumps(data, exercise)}
+            onChange={(changed) => change(i, { weight: changed })}
+          />
+          <WorkSets
+            exercise={exercise}
+            sets={sets}
+            onTap={(tapped) =>
+              change(i, { sets: sets.map((reps, j) => (j === tapped ? nextReps(reps) : reps)) })
+            }
+          />
+        </section>
+      ))}
+      <div className={css.row}>
+        <button className={css.secondary} onClick={onCancel}>
+          Cancel
+        </button>
+        <button
+          className={css.primary}
+          disabled={logs.every((log) => isSkipped(log.sets))}
+          onClick={() => onSave({ ...workout, exercises: logs })}
+        >
+          Save
+        </button>
+      </div>
+      <button className={css.delete} onClick={onDelete}>
+        Delete workout
+      </button>
+    </div>
+  )
+}
+
 function LogLine({ log: { exercise, weight, sets } }: { log: ExerciseLog }) {
   const skipped = isSkipped(sets)
   const failed = !skipped && !isSuccess(sets)
   return (
     <li className={failed ? css.failed : skipped ? css.skipped : undefined}>
       {EXERCISES[exercise].name} {weight} kg:{' '}
-      {skipped ? 'skipped' : <b>{sets.map((reps) => reps ?? '–').join(' ')}</b>}
+      {skipped ? 'skipped' : <b>{formatSets(sets)}</b>}
       {failed && <em>✕ failed</em>}
     </li>
   )

@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useState } from 'react'
 import css from './App.module.css'
+import { BACKUP_EVERY, workoutsSinceBackup } from './backup'
 import {
   EXERCISES,
   REST_EXTRA_SECONDS,
@@ -7,22 +8,33 @@ import {
   TARGET_REPS,
   WORKOUTS,
   isSkipped,
+  lastLog,
+  nextReps,
   nextType,
   nextWeight,
+  platesPerSide,
+  usesSmallJumps,
   warmups,
+  weightAfterBreak,
 } from './program'
-import type { ExerciseId, NextWeight, Reps, Workout } from './program'
+import type { ExerciseId, ExerciseLog, NextWeight, Reps, Workout } from './program'
 import { newDraft } from './storage'
 import type { Data, Draft, DraftExercise } from './storage'
-import { Confirm, WeightInput } from './ui'
+import { Confirm, WeightInput, WorkSets, formatSets } from './ui'
 
 interface WorkoutScreenProps {
   data: Data
   onDraft: (draft: Draft) => void
+  onSmallPressJumps: (on: boolean) => void
   onFinish: (workout: Workout) => void
 }
 
-export function WorkoutScreen({ data, onDraft, onFinish }: WorkoutScreenProps) {
+export function WorkoutScreen({
+  data,
+  onDraft,
+  onSmallPressJumps,
+  onFinish,
+}: WorkoutScreenProps) {
   const [confirming, setConfirming] = useState(false)
   const draft = data.draft ?? newDraft(nextType(data.history))
 
@@ -30,12 +42,30 @@ export function WorkoutScreen({ data, onDraft, onFinish }: WorkoutScreenProps) {
     const exercise = WORKOUTS[draft.type][i]
     return {
       exercise,
-      weight: weight ?? nextWeight(data.history, exercise, data.starts).weight,
+      weight: weight ?? nextWeight(data, exercise).weight,
       sets,
     }
   })
   const allSets = logs.flatMap((log) => log.sets)
   const untouched = allSets.filter((reps) => reps === null).length
+
+  // Weights already chosen or used today are left alone. Answering the offer fixes the weights,
+  // which also makes it go away.
+  const now = Date.now()
+  const lighter = logs.map(({ exercise, weight }, i) =>
+    draft.exercises[i].weight === null
+      ? weightAfterBreak(data.history, exercise, weight, now)
+      : null,
+  )
+
+  function answerBreak(goLighter: boolean) {
+    const exercises = draft.exercises.map((entry, i) =>
+      lighter[i] === null
+        ? entry
+        : { ...entry, weight: goLighter ? lighter[i] : logs[i].weight },
+    )
+    onDraft({ ...draft, exercises })
+  }
 
   function change(index: number, changes: Partial<DraftExercise>, rest: Pick<Draft, 'restEndsAt'> = {}) {
     const exercises = draft.exercises.map((entry, i) =>
@@ -47,7 +77,7 @@ export function WorkoutScreen({ data, onDraft, onFinish }: WorkoutScreenProps) {
   function tapSet(index: number, setIndex: number) {
     const { weight, sets } = logs[index]
     const current = sets[setIndex]
-    const next = current === null ? TARGET_REPS : current === 0 ? null : current - 1
+    const next = nextReps(current)
     // Fix the weight too: it is now the weight these reps were done with.
     const changes = { weight, sets: sets.map((reps, i) => (i === setIndex ? next : reps)) }
 
@@ -67,15 +97,43 @@ export function WorkoutScreen({ data, onDraft, onFinish }: WorkoutScreenProps) {
   return (
     <>
       <h1>Workout {draft.type}</h1>
+      {lighter.some((weight) => weight !== null) && (
+        <section className={css.notice}>
+          <h2>Back after a break?</h2>
+          <p>You last did these two weeks ago or more. You could start lighter:</p>
+          <ul>
+            {logs.map(
+              ({ exercise, weight }, i) =>
+                lighter[i] !== null && (
+                  <li key={exercise}>
+                    {EXERCISES[exercise].name}: {weight} → <b>{lighter[i]} kg</b>
+                  </li>
+                ),
+            )}
+          </ul>
+          <div className={css.row}>
+            <button className={css.secondary} onClick={() => answerBreak(false)}>
+              Keep
+            </button>
+            <button className={css.primary} onClick={() => answerBreak(true)}>
+              Go lighter
+            </button>
+          </div>
+        </section>
+      )}
       {logs.map((log, i) => (
         <ExerciseCard
           key={log.exercise}
           exercise={log.exercise}
           weight={log.weight}
           sets={log.sets}
+          last={lastLog(data.history, log.exercise)}
+          smallJumps={usesSmallJumps(data, log.exercise)}
           warmupsDone={draft.exercises[i].warmupsDone}
+          warmupsHidden={draft.exercises[i].warmupsHidden ?? false}
           onChange={(changes) => change(i, changes)}
           onTapSet={(setIndex) => tapSet(i, setIndex)}
+          onSmallJumps={onSmallPressJumps}
         />
       ))}
       <button
@@ -102,21 +160,30 @@ interface ExerciseCardProps {
   exercise: ExerciseId
   weight: number
   sets: Reps[]
+  last: ExerciseLog | undefined
+  smallJumps: boolean
   warmupsDone: string[]
+  warmupsHidden: boolean
   onChange: (changes: Partial<DraftExercise>) => void
   onTapSet: (setIndex: number) => void
+  onSmallJumps: (on: boolean) => void
 }
 
 function ExerciseCard({
   exercise,
   weight,
   sets,
+  last,
+  smallJumps,
   warmupsDone,
+  warmupsHidden,
   onChange,
   onTapSet,
+  onSmallJumps,
 }: ExerciseCardProps) {
   const [editing, setEditing] = useState(false)
   const { name } = EXERCISES[exercise]
+  const plates = platesPerSide(weight)
   const warmupSets = warmups(exercise, weight).flatMap((step) =>
     Array.from({ length: step.sets }, (_, i) => ({ ...step, key: `${step.weight}-${i}` })),
   )
@@ -150,15 +217,56 @@ function ExerciseCard({
       </header>
 
       {editing && (
-        <WeightInput
-          exercise={exercise}
-          weight={weight}
-          onChange={(changed) => onChange({ weight: changed })}
-        />
+        <>
+          <WeightInput
+            exercise={exercise}
+            weight={weight}
+            smallJumps={smallJumps}
+            onChange={(changed) => onChange({ weight: changed })}
+          />
+          {exercise === 'press' && (
+            <label className={css.option}>
+              <input
+                type="checkbox"
+                checked={smallJumps}
+                onChange={(event) => onSmallJumps(event.target.checked)}
+              />
+              <span>
+                Go up 1 kg at a time
+                <small>Needs 0.5 and 1 kg plates</small>
+              </span>
+            </label>
+          )}
+        </>
       )}
 
+      <p className={css.facts}>
+        {plates && (
+          <span>
+            {plates.length > 0 ? (
+              <>
+                Per side <b>{plates.join(' + ')}</b>
+              </>
+            ) : (
+              'Empty bar'
+            )}
+          </span>
+        )}
+        {last && (
+          <span>
+            Last {last.weight} kg: <b>{formatSets(last.sets)}</b>
+          </span>
+        )}
+      </p>
+
       {warmupSets.length > 0 ? (
-        <details open>
+        <details
+          open={!warmupsHidden}
+          onToggle={(event) => {
+            const hidden = !event.currentTarget.open
+            if (hidden !== warmupsHidden) onChange({ warmupsHidden: hidden })
+          }}
+        >
           <summary>Warm-up</summary>
           <div className={css.sets}>
             {warmupSets.map((set) => (
@@ -176,24 +284,32 @@ function ExerciseCard({
           </div>
         </details>
       ) : (
-        <p>No warm-up at this weight</p>
+        <p className={css.noWarmup}>No warm-up at this weight</p>
       )}
 
-      <div className={css.sets}>
-        {sets.map((reps, i) => (
-          <button
-            key={i}
-            className={css.set}
-            data-reps={reps ?? 'untouched'}
-            aria-label={`${name} set ${i + 1}: ${reps === null ? 'untouched' : `${reps} ${reps === 1 ? 'rep' : 'reps'}`}`}
-            onClick={() => onTapSet(i)}
-          >
-            {reps}
-          </button>
-        ))}
-      </div>
+      <WorkSets exercise={exercise} sets={sets} onTap={onTapSet} />
     </section>
   )
+}
+
+/** Three short beeps. Made from scratch, so there is no sound file to load. */
+function beep() {
+  const audio = new AudioContext()
+  for (const start of [0, 0.25, 0.5]) {
+    const time = audio.currentTime + start
+    const tone = audio.createOscillator()
+    const volume = audio.createGain()
+    tone.frequency.value = 880
+    // Fade in and out quickly, because a sudden start or stop clicks.
+    volume.gain.setValueAtTime(0, time)
+    volume.gain.linearRampToValueAtTime(0.6, time + 0.01)
+    volume.gain.setValueAtTime(0.6, time + 0.14)
+    volume.gain.linearRampToValueAtTime(0, time + 0.15)
+    tone.connect(volume).connect(audio.destination)
+    tone.start(time)
+    tone.stop(time + 0.15)
+  }
+  setTimeout(() => void audio.close(), 1500)
 }
 
 interface RestTimerProps {
@@ -214,6 +330,7 @@ export function RestTimer({ endsAt, onChange }: RestTimerProps) {
       if (endsAt <= Date.now()) {
         clearInterval(interval)
         navigator.vibrate?.([300, 150, 300])
+        beep()
       }
     }, 250)
     return () => clearInterval(interval)
@@ -245,17 +362,19 @@ const CHANGE_LABELS: Record<NextWeight['change'], string> = {
 interface SummaryProps {
   data: Data
   saved: Workout
+  onBackup: () => void
   onContinue: () => void
 }
 
-export function Summary({ data, saved, onContinue }: SummaryProps) {
+export function Summary({ data, saved, onBackup, onContinue }: SummaryProps) {
+  const unsaved = workoutsSinceBackup(data)
   return (
     <>
       <h1>Workout {saved.type} saved</h1>
       <p>Next time you do these exercises:</p>
       <ul className={css.summary}>
         {saved.exercises.map(({ exercise, sets }) => {
-          const { weight, change } = nextWeight(data.history, exercise, data.starts)
+          const { weight, change } = nextWeight(data, exercise)
           return (
             <li key={exercise}>
               <div>
@@ -273,6 +392,18 @@ export function Summary({ data, saved, onContinue }: SummaryProps) {
           )
         })}
       </ul>
+      {unsaved >= BACKUP_EVERY && (
+        <section className={css.notice}>
+          <h2>Time for a backup</h2>
+          <p>
+            {unsaved} workouts are only on this phone. Save a copy somewhere else, such as Google
+            Drive.
+          </p>
+          <button className={css.secondary} onClick={onBackup}>
+            Back up now
+          </button>
+        </section>
+      )}
       <button className={css.primary} onClick={onContinue}>
         Show workout {nextType(data.history)}
       </button>
